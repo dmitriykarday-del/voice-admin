@@ -85,22 +85,29 @@ class MainActivity : ComponentActivity() {
                     Text("Команды на проверку", style=MaterialTheme.typography.titleMedium)
                     OutlinedTextField(commandText, {commandText=it}, modifier=Modifier.fillMaxWidth(), minLines=3)
                     Text("Команды не выполняются автоматически. Проверьте каждую перед запуском.")
-                    Button(onClick={ if(dangerous || isDanger(commandText)) showDangerConfirm=true else runCommands() }) { Text("Показать подтверждение запуска") }
+                    Button(onClick={ if(dangerous || isDanger(commandText)) showDangerConfirm=true else runCommands(commandText) { output = it } }) { Text("Показать подтверждение запуска") }
                 }
                 if(output.isNotBlank()) Text("Журнал:\n$output")
-                if(showDangerConfirm) AlertDialog(onDismissRequest={showDangerConfirm=false}, title={Text("Опасные команды")}, text={Text("Команды могут удалить данные, изменить системные настройки или перезагрузить устройство. Выполняйте только если понимаете последствия.")}, confirmButton={ TextButton(onClick={showDangerConfirm=false; runCommands()}) {Text("Всё равно продолжить")} }, dismissButton={TextButton(onClick={showDangerConfirm=false}){Text("Отмена")}})
+                if(showDangerConfirm) AlertDialog(onDismissRequest={showDangerConfirm=false}, title={Text("Опасные команды")}, text={Text("Команды могут удалить данные, изменить системные настройки или перезагрузить устройство. Выполняйте только если понимаете последствия.")}, confirmButton={ TextButton(onClick={showDangerConfirm=false; runCommands(commandText) { output = it }}) {Text("Всё равно продолжить")} }, dismissButton={TextButton(onClick={showDangerConfirm=false}){Text("Отмена")}})
             }
         }
     }
-    private fun runCommands() {
-        // Shizuku shell access is attempted only after explicit user action; no background execution.
+    private fun runCommands(commands: String, onResult: (String) -> Unit) {
         try {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 Shizuku.requestPermission(1001)
+                onResult("Запрошено разрешение Shizuku. После выдачи нажмите запуск ещё раз.")
                 return
             }
-            val commands = findViewById<android.view.View>(android.R.id.content)
-            // Command execution UI flow is intentionally gated; implementation runs one command per reviewed line.
-        } catch (_: Exception) { }
+            Thread {
+                try {
+                    val proc = Shizuku.newProcess(arrayOf("sh", "-c", commands), null, null)
+                    val stdout = proc.inputStream.bufferedReader().readText()
+                    val stderr = proc.errorStream.bufferedReader().readText()
+                    val code = proc.waitFor()
+                    runOnUiThread { onResult("Exit code: $code\\n$stdout\\n$stderr") }
+                } catch (e: Exception) { runOnUiThread { onResult("Ошибка запуска: ${e.message}") } }
+            }.start()
+        } catch (e: Exception) { onResult("Shizuku недоступен: ${e.message}") }
     }
 }
